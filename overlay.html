@@ -1,0 +1,294 @@
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDV MISSDIVA LIVE</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#080808;
+ color:#f8e8bd;
+ font-family:Arial,sans-serif;
+ padding:20px;
+}
+header{
+ text-align:center;
+ padding:20px;
+ border-bottom:2px solid #c5a34d;
+}
+h1{
+ color:#e8c875;
+ letter-spacing:7px;
+ font-size:38px;
+ margin:5px;
+}
+.subtitle{letter-spacing:3px;font-size:12px}
+.status{
+ display:inline-block;
+ background:#7d1717;
+ color:white;
+ padding:7px 15px;
+ border-radius:20px;
+ margin-top:12px;
+ font-size:12px;
+}
+#eventName{
+ text-align:center;
+ font-size:22px;
+ margin:20px 0 5px;
+ color:#e8c875;
+}
+#roundName{
+ text-align:center;
+ color:#c9b98f;
+ margin-bottom:20px;
+}
+.contestant{
+ display:flex;
+ align-items:center;
+ gap:15px;
+ background:#171511;
+ border:1px solid #806a37;
+ border-radius:12px;
+ padding:14px;
+ margin:12px auto;
+ max-width:900px;
+}
+.photo{
+ width:90px;
+ height:110px;
+ object-fit:cover;
+ border-radius:8px;
+ background:#29251c;
+}
+.info{flex:1;min-width:0}
+.number{color:#c5a34d;font-size:13px}
+.name{font-size:20px;font-weight:bold;margin:5px 0 12px}
+.scores{
+ display:flex;
+ flex-wrap:wrap;
+ gap:8px;
+}
+.score{
+ background:#29251c;
+ border:1px solid #806a37;
+ border-radius:8px;
+ padding:8px 12px;
+ min-width:75px;
+ text-align:center;
+}
+.score small{
+ display:block;
+ color:#c9b98f;
+ font-size:10px;
+ margin-bottom:5px;
+}
+.score strong{font-size:19px;color:#f5e5b5}
+.average{
+ background:#c5a34d;
+ color:#111;
+ border-radius:9px;
+ padding:12px;
+ min-width:90px;
+ text-align:center;
+}
+.average small{display:block;font-size:11px}
+.average strong{font-size:25px}
+#message{
+ text-align:center;
+ padding:35px 10px;
+ color:#c9b98f;
+}
+footer{
+ text-align:center;
+ color:#786b4d;
+ font-size:11px;
+ margin:30px 0 10px;
+}
+@media(max-width:600px){
+ body{padding:8px}
+ .contestant{gap:9px;padding:9px}
+ .photo{width:65px;height:85px}
+ .name{font-size:16px}
+ .score{min-width:58px;padding:6px}
+ .score strong{font-size:16px}
+ .average{min-width:65px;padding:8px}
+ .average strong{font-size:20px}
+}
+</style>
+</head>
+<body>
+
+<header>
+ <h1>MDV</h1>
+ <div class="subtitle">MISSDIVA · OFFICIAL LIVE SCORING</div>
+ <div class="status">● LIVE SCORE</div>
+</header>
+
+<div id="eventName">กำลังเชื่อมต่อเวที...</div>
+<div id="roundName"></div>
+<div id="message">กำลังโหลดคะแนน...</div>
+<div id="scoreboard"></div>
+
+<footer>MDV MISSDIVA · LIVE SCORING SYSTEM</footer>
+
+<script>
+const SUPABASE_URL =
+ "https://zdnffygcurmnteqslieg.supabase.co";
+
+const SUPABASE_KEY =
+ "sb_publishable_lrQmEWdX_Oxj5ba8KfQSGA_jIkN_ZNf";
+
+const db = window.supabase.createClient(
+ SUPABASE_URL,
+ SUPABASE_KEY
+);
+
+let competitionId = null;
+
+async function loadOverlay(){
+ const message = document.getElementById("message");
+ const board = document.getElementById("scoreboard");
+
+ try{
+  if(!competitionId){
+   const {data:events,error:eventError} = await db
+    .from("competitions")
+    .select("id,name")
+    .eq("status","live")
+    .order("created_at",{ascending:false})
+    .limit(1);
+
+   if(eventError) throw eventError;
+
+   if(!events || !events.length){
+    message.textContent = "ยังไม่มีเวทีที่เปิด LIVE";
+    board.innerHTML = "";
+    return;
+   }
+
+   competitionId = events[0].id;
+   document.getElementById("eventName").textContent =
+    events[0].name;
+  }
+
+  const {data,error} = await db.rpc(
+   "get_live_scores",
+   {p_competition_id:competitionId}
+  );
+
+  if(error) throw error;
+
+  if(!data || !data.length){
+   message.textContent =
+    "กำลังรอเปิดรอบการแข่งขัน หรือรอคะแนนจากกรรมการ";
+   board.innerHTML = "";
+   return;
+  }
+
+  document.getElementById("eventName").textContent =
+   data[0].round_name ? "MDV MISSDIVA" : "MDV MISSDIVA";
+
+  document.getElementById("roundName").textContent =
+   "ROUND: " + data[0].round_name;
+
+  message.textContent = "";
+  board.innerHTML = "";
+
+  const contestants = new Map();
+
+  data.forEach(row=>{
+   if(!contestants.has(row.contestant_id)){
+    contestants.set(row.contestant_id,{
+     number:row.contestant_number,
+     name:row.contestant_name,
+     image:row.contestant_image_url,
+     scores:[]
+    });
+   }
+
+   if(row.judge_id && row.score !== null){
+    contestants.get(row.contestant_id).scores.push({
+     judge:row.judge_name,
+     score:Number(row.score)
+    });
+   }
+  });
+
+  contestants.forEach(c=>{
+   const average = c.scores.length
+    ? c.scores.reduce((sum,s)=>sum+s.score,0)/c.scores.length
+    : null;
+
+   const card = document.createElement("div");
+   card.className = "contestant";
+
+   const photo = document.createElement("img");
+   photo.className = "photo";
+   photo.alt = "Contestant photo";
+
+   if(c.image) photo.src = c.image;
+
+   const info = document.createElement("div");
+   info.className = "info";
+
+   const number = document.createElement("div");
+   number.className = "number";
+   number.textContent = "CONTESTANT " + c.number;
+
+   const name = document.createElement("div");
+   name.className = "name";
+   name.textContent = c.name;
+
+   const scores = document.createElement("div");
+   scores.className = "scores";
+
+   if(!c.scores.length){
+    scores.textContent = "รอคะแนนจากกรรมการ";
+   }else{
+    c.scores.forEach(s=>{
+     const item = document.createElement("div");
+     item.className = "score";
+
+     const judge = document.createElement("small");
+     judge.textContent = s.judge;
+
+     const value = document.createElement("strong");
+     value.textContent = s.score.toFixed(2);
+
+     item.append(judge,value);
+     scores.append(item);
+    });
+   }
+
+   info.append(number,name,scores);
+
+   const avg = document.createElement("div");
+   avg.className = "average";
+
+   const avgLabel = document.createElement("small");
+   avgLabel.textContent = "AVERAGE";
+
+   const avgValue = document.createElement("strong");
+   avgValue.textContent =
+    average === null ? "--" : average.toFixed(2);
+
+   avg.append(avgLabel,avgValue);
+   card.append(photo,info,avg);
+   board.append(card);
+  });
+
+ }catch(error){
+  message.textContent = "เกิดข้อผิดพลาด: " + error.message;
+ }
+}
+
+loadOverlay();
+setInterval(loadOverlay,3000);
+</script>
+</body>
+</html>
