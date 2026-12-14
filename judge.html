@@ -1,0 +1,177 @@
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDV MISSDIVA | Judge Portal</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090909;color:#f5e5bd;font-family:Arial,sans-serif;padding:20px}
+.container{max-width:520px;margin:35px auto;background:#17130e;border:1px solid #a98643;border-radius:18px;padding:22px}
+h1{text-align:center;color:#e5c477;letter-spacing:2px}
+.sub{text-align:center;color:#aaa;margin-bottom:25px}
+input,button{width:100%;padding:14px;margin:8px 0;border-radius:9px;font-size:16px}
+input{background:#090909;color:white;border:1px solid #76613b}
+button{background:linear-gradient(90deg,#a77a31,#f0d58e);border:0;color:#17110a;font-weight:bold}
+button:disabled{opacity:.5}
+.card{background:#211c14;padding:15px;border-radius:12px;margin:12px 0}
+.score{font-size:40px;text-align:center;color:#eacb7b;margin:15px}
+.hidden{display:none}
+#msg{color:#f2a6a6;text-align:center;white-space:pre-wrap}
+.small{font-size:13px;color:#aaa;text-align:center}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>MDV MISSDIVA</h1>
+<div class="sub">OFFICIAL JUDGE PORTAL</div>
+
+<section id="login">
+<h3>กรรมการเข้าสู่ระบบ</h3>
+<input id="email" type="email" placeholder="อีเมล">
+<input id="password" type="password" placeholder="รหัสผ่าน">
+<button onclick="login()">เข้าสู่ระบบ</button>
+</section>
+
+<section id="portal" class="hidden">
+<div class="card">
+กรรมการ: <b id="judgeName">-</b>
+<button onclick="logout()">ออกจากระบบ</button>
+</div>
+<div class="card">
+เวที: <b id="eventName">-</b><br>
+รอบ: <b id="roundName">-</b>
+</div>
+<div class="card">
+<h3 id="contestantName">กำลังโหลดผู้เข้าประกวด...</h3>
+<div class="small" id="contestantNumber"></div>
+<div class="score" id="scoreValue">5.0</div>
+<input id="score" type="range" min="0" max="10" step="0.5" value="5"
+oninput="document.getElementById('scoreValue').textContent=Number(this.value).toFixed(1)">
+<button id="submitBtn" onclick="submitScore()">ส่งคะแนน</button>
+<div class="small" id="scoreStatus"></div>
+</div>
+<button onclick="previousContestant()">ผู้เข้าประกวดก่อนหน้า</button>
+<button onclick="nextContestant()">ผู้เข้าประกวดถัดไป</button>
+</section>
+<p id="msg"></p>
+</div>
+
+<script>
+const SUPABASE_URL = "https://zdnffygcurmnteqslieg.supabase.co";
+const SUPABASE_KEY = "sb_publishable_lrQmEWdX_Oxj5ba8KfQSGA_jIkN_ZNf";
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+let judgeId=null, competitionId=null, roundId=null;
+let contestants=[], currentIndex=0, existingScores={};
+
+async function login(){
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+ document.getElementById("msg").textContent="กำลังเข้าสู่ระบบ...";
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ if(error){document.getElementById("msg").textContent=error.message;return;}
+ await loadPortal();
+}
+
+async function loadPortal(){
+ const {data:userData}=await db.auth.getUser();
+ if(!userData.user)return;
+ const {data:account,error}=await db.from("judge_accounts")
+ .select("judge_id").eq("auth_user_id",userData.user.id).maybeSingle();
+ if(error||!account){
+  document.getElementById("msg").textContent="ไม่พบบัญชีกรรมการ กรุณาติดต่อผู้ดูแล";
+  return;
+ }
+ judgeId=account.judge_id;
+ const {data:judge}=await db.from("judges")
+ .select("id,name,competition_id").eq("id",judgeId).single();
+ if(!judge){document.getElementById("msg").textContent="ไม่พบข้อมูลกรรมการ";return;}
+ competitionId=judge.competition_id;
+ document.getElementById("judgeName").textContent=judge.name;
+
+ const {data:event,error:eventError}=await db.from("competitions")
+ .select("id,name,status").eq("id",competitionId).single();
+ if(eventError||!event){document.getElementById("msg").textContent="ไม่พบเวที";return;}
+ document.getElementById("eventName").textContent=event.name;
+
+ const {data:round,error:roundError}=await db.from("rounds")
+ .select("id,name").eq("competition_id",competitionId)
+ .eq("status","active").maybeSingle();
+ if(roundError||!round){
+  document.getElementById("msg").textContent="ยังไม่มีรอบการแข่งขันที่เปิดอยู่";
+  return;
+ }
+ roundId=round.id;
+ document.getElementById("roundName").textContent=round.name;
+
+ const {data:people,error:peopleError}=await db.from("contestants")
+ .select("id,name,contestant_number,image_url")
+ .eq("competition_id",competitionId).order("contestant_number");
+ if(peopleError){document.getElementById("msg").textContent=peopleError.message;return;}
+ contestants=people||[];
+ if(!contestants.length){document.getElementById("msg").textContent="ยังไม่มีผู้เข้าประกวด";return;}
+
+ const {data:scores}=await db.from("scores")
+ .select("contestant_id,score")
+ .eq("round_id",roundId).eq("judge_id",judgeId);
+ existingScores={};
+ (scores||[]).forEach(s=>existingScores[s.contestant_id]=s.score);
+
+ document.getElementById("login").classList.add("hidden");
+ document.getElementById("portal").classList.remove("hidden");
+ document.getElementById("msg").textContent="";
+ showContestant();
+}
+
+function showContestant(){
+ const c=contestants[currentIndex];
+ document.getElementById("contestantName").textContent=c.name;
+ document.getElementById("contestantNumber").textContent="หมายเลข "+c.contestant_number;
+ const old=existingScores[c.id];
+ const score=document.getElementById("score");
+ score.value=old===undefined?5:old;
+ document.getElementById("scoreValue").textContent=Number(score.value).toFixed(1);
+ document.getElementById("scoreStatus").textContent=
+ old===undefined?"ยังไม่ได้ส่งคะแนน":"ส่งคะแนนแล้ว: "+Number(old).toFixed(1);
+}
+
+async function submitScore(){
+ const c=contestants[currentIndex];
+ const value=Number(document.getElementById("score").value);
+ const btn=document.getElementById("submitBtn");
+ btn.disabled=true;
+ const {error}=await db.from("scores").upsert({
+  round_id:roundId,contestant_id:c.id,judge_id:judgeId,score:value
+ },{onConflict:"round_id,contestant_id,judge_id"});
+ btn.disabled=false;
+ if(error){
+  document.getElementById("msg").textContent="ส่งคะแนนไม่สำเร็จ: "+error.message;
+  return;
+ }
+ existingScores[c.id]=value;
+ document.getElementById("scoreStatus").textContent="ส่งคะแนนสำเร็จ: "+value.toFixed(1);
+ document.getElementById("msg").textContent="";
+}
+
+function nextContestant(){
+ if(currentIndex<contestants.length-1)currentIndex++;
+ showContestant();
+}
+function previousContestant(){
+ if(currentIndex>0)currentIndex--;
+ showContestant();
+}
+async function logout(){
+ await db.auth.signOut();
+ location.reload();
+}
+
+db.auth.getSession().then(({data})=>{
+ if(data.session)loadPortal();
+});
+</script>
+</body>
+</html>
